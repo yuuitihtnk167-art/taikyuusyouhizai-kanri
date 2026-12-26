@@ -1,4 +1,4 @@
-const CACHE_NAME = "durable-goods-pwa-v169";
+const CACHE_NAME = "durable-goods-pwa-v171";
 const BASE_URL = new URL(self.registration.scope);
 const APP_SHELL = [
   "./",
@@ -33,6 +33,7 @@ const APP_SHELL = [
   "js/services/category-order.js",
   "js/services/timeline-marker-tooltip.js?v=154",
   "js/services/timeline-day-controls.js?v=158",
+  "js/services/timeline-purchase-end.js?v=171",
   "js/services/timeline-purchase-graph.js?v=161",
   "js/services/timeline-graph-viewport.js?v=160",
   "js/services/auth.js",

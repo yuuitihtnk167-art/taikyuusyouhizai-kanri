@@ -1714,6 +1714,15 @@ button {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
+.post-end-band.has-purchase-end::after {
+  content: "";
+  position: absolute;
+  inset-block: 2px;
+  left: var(--purchase-end-x);
+  border-left: 1px dashed rgba(148, 163, 184, 0.42);
+  pointer-events: none;
+}
+
 .post-end-band[aria-pressed="true"] {
   outline: 2px solid rgba(255, 255, 255, 0.42);
   outline-offset: 2px;

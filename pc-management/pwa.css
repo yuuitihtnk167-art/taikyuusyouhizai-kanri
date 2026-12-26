@@ -29,6 +29,7 @@
 .pc-sale-formula { white-space: pre-line; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pc-sale-result dl { margin: 0; }
 .pc-sale-result dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 6px 0; }
+.pc-sale-result dl > div[hidden] { display: none; }
 .pc-sale-result dt { color: var(--muted); }
 .pc-sale-result dd { margin: 0 0 0 auto; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pc-cost-result { grid-template-columns: repeat(3, minmax(0, 1fr)); }

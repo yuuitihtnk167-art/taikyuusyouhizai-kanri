@@ -38,11 +38,14 @@ function addMonths(date, months) {
   return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()));
 }
 
+export const DEFAULT_SALE_MONTHS = 120;
+
 export function normalizePcSale(value) {
   if (!value || !saleDate(value.date) || !Number.isSafeInteger(value.amount) || value.amount < 0) return null;
-  const months = Number(value.months ?? 12);
+  const independent = value.method === "independent";
+  const months = Number(value.months ?? (independent ? DEFAULT_SALE_MONTHS : 12));
   if (!Number.isInteger(months) || months < 1 || months > 1200) return null;
-  return { date: value.date, amount: value.amount, months, previousEndOfUseDate: String(value.previousEndOfUseDate ?? "") };
+  return { ...(independent ? { method: "independent" } : {}), date: value.date, amount: value.amount, months, previousEndOfUseDate: String(value.previousEndOfUseDate ?? "") };
 }
 
 export function pcCostSchedule(item) {
@@ -81,6 +84,19 @@ export function pcSaleSchedule(item, additionalSchedules = []) {
   if (additionalSchedules.some(schedule => schedule.start > sold)) return null;
   const lastPeriod = Math.max(cost.finalPeriod, ...additionalSchedules.map(schedule => schedule.finalPeriod));
   const expired = firstPeriod > lastPeriod;
+  if (sale.method === "independent") {
+    const months = sale.months;
+    const finalPeriod = firstPeriod + months - 1;
+    const deduction = Math.trunc(sale.amount / months);
+    const remainder = sale.amount - deduction * months;
+    // The dashboard must stay active until all three schedules have finished.
+    const deductionEnd = endOfPeriod(finalPeriod);
+    const end = new Date(Math.max(deductionEnd, cost.end, ...additionalSchedules.map(entry => entry.end)));
+    return {
+      sale, purchased, sold, firstPeriod, finalPeriod, months, expired, deductionEnd, end,
+      cost, additionalSchedules, deduction, remainder, finalDeduction: deduction + remainder,
+    };
+  }
   const months = expired ? sale.months : lastPeriod - firstPeriod + 1;
   let paidThrough = firstPeriod - 1;
   const beforeSale = pcItemBeforeSale(item);
@@ -105,9 +121,39 @@ export function pcSaleSchedule(item, additionalSchedules = []) {
   return { sale, purchased, sold, end, firstPeriod, finalPeriod, expired, elapsed, months, beforeMonthly, accounted, remaining, balance, monthly, adjustment, finalMonthly };
 }
 
+export function saleBreakdownAt(schedule, date) {
+  const period = periodAt(date);
+  const installment = entry => {
+    if (period < entry.firstPeriod || period > entry.finalPeriod || date < (entry.start ?? entry.purchased)) return 0;
+    return period === entry.finalPeriod ? entry.finalMonthly : entry.monthly;
+  };
+  const purchase = installment(schedule.cost);
+  const additional = schedule.additionalSchedules.reduce((sum, entry) => sum + installment(entry), 0);
+  const deduction = date < schedule.sold || period > schedule.finalPeriod ? 0
+    : period === schedule.finalPeriod ? schedule.finalDeduction : schedule.deduction;
+  return { purchase, additional, deduction, net: purchase + additional - deduction };
+}
+
+export function saleProgress(schedule, today) {
+  const through = lastPeriodOnOrBefore(today);
+  const count = Math.max(0, Math.min(schedule.months, through - schedule.firstPeriod + 1));
+  const remaining = count === schedule.months ? 0 : schedule.sale.amount - count * schedule.deduction;
+  return { count, remaining };
+}
+
+export function restoresExcludedCosts(schedule, endOfUseDate, today) {
+  const ended = saleDate(endOfUseDate);
+  if (!ended || ended >= schedule.sold || !shouldExcludeUnderusedMonthlyCost()) return false;
+  const through = lastPeriodOnOrBefore(today);
+  const firstExcluded = lastPeriodOnOrBefore(ended) + 1;
+  return [schedule.cost, ...schedule.additionalSchedules].some(entry =>
+    entry.price > 0 && Math.max(firstExcluded, entry.firstPeriod) <= Math.min(through, entry.finalPeriod));
+}
+
 export function pcSaleMonthlyCostAt(item, date, schedule = pcSaleSchedule(item)) {
   if (!schedule || date < schedule.sold) return null;
   if (date >= schedule.end) return 0;
+  if (schedule.sale.method === "independent") return saleBreakdownAt(schedule, date).net;
   return periodAt(date) === schedule.finalPeriod ? schedule.finalMonthly : schedule.monthly;
 }
 
@@ -125,7 +171,7 @@ export function pcSaleItemWithRecord(item, sale) {
   // Restore only the end date that the sale itself supplied, preserving manual dates.
   if (previous && endOfUseDate === previous.date) endOfUseDate = originalEnd;
   if (!sale) return { ...item, sale: null, endOfUseDate };
-  const record = normalizePcSale({ ...sale, previousEndOfUseDate: originalEnd });
+  const record = normalizePcSale({ ...sale, method: previous ? previous.method : "independent", previousEndOfUseDate: originalEnd });
   if (!record || !pcSaleSchedule({ ...item, sale: record })) throw new Error("売却日・売却価格・使用予定期間を確認してください。");
   if (!endOfUseDate || endOfUseDate > record.date) endOfUseDate = record.date;
   return { ...item, sale: record, endOfUseDate };
@@ -133,5 +179,6 @@ export function pcSaleItemWithRecord(item, sale) {
 
 export function pcItemBeforeSale(item) {
   const sale = normalizePcSale(item.sale);
+  if (sale?.method === "independent") return { ...item, sale: null, endOfUseDate: "" };
   return { ...item, sale: null, endOfUseDate: sale && item.endOfUseDate === sale.date ? sale.previousEndOfUseDate : item.endOfUseDate };
 }

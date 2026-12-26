@@ -1,4 +1,4 @@
-import { normalizePcSale, pcSaleSchedule, pcSaleItemWithRecord } from "../js/services/pc-sale.js?v=164";
+import { DEFAULT_SALE_MONTHS, restoresExcludedCosts, saleBreakdownAt, saleProgress, normalizePcSale, pcSaleSchedule, pcSaleItemWithRecord } from "../js/services/pc-sale.js?v=164";
 
 // Confirm/cancel only edit the form draft. The existing Update button saves it.
 export function createPcSaleForm({ form, getItem, setEndOfUseDate, onChange, itemLabel = "パーツ", calculateSchedule = pcSaleSchedule }) {
@@ -11,7 +11,13 @@ export function createPcSaleForm({ form, getItem, setEndOfUseDate, onChange, ite
   let enabled = false;
 
   function draft() {
-    return { date: find("date").value, amount: find("amount").value === "" ? NaN : Number(find("amount").value), months: Number(find("months").value), previousEndOfUseDate: record?.previousEndOfUseDate ?? getItem().endOfUseDate ?? "" };
+    return {
+      method: record ? record.method : "independent",
+      date: find("date").value,
+      amount: find("amount").value === "" ? NaN : Number(find("amount").value),
+      months: Number(find("months").value),
+      previousEndOfUseDate: record?.previousEndOfUseDate ?? getItem().endOfUseDate ?? "",
+    };
   }
 
   function refresh() {
@@ -24,14 +30,38 @@ export function createPcSaleForm({ form, getItem, setEndOfUseDate, onChange, ite
     const sale = editing ? draft() : record;
     const schedule = sale && calculateSchedule({ ...getItem(), sale });
     // An invalid installment input must stay visible so it can be corrected.
-    const fallback = editing && calculateSchedule({ ...getItem(), sale: { ...sale, months: 12 } });
-    find("months-field").hidden = !(schedule ?? fallback)?.expired;
+    const independent = sale?.method === "independent";
+    const fallback = editing && !independent && !schedule && calculateSchedule({ ...getItem(), sale: { ...sale, months: 12 } });
+    find("months-field").hidden = !independent && !(schedule ?? fallback)?.expired;
     find("confirm").disabled = !schedule;
     result.hidden = !enabled || (!editing && !record);
     find("error").textContent = editing && !schedule && find("amount").value !== "" ? "売却日・売却価格（0円以上の整数）・分割月数（1〜1200）を確認してください。" : "";
     find("formula").hidden = !editing || !schedule;
     find("summary").hidden = !schedule;
     if (!schedule) return;
+    find("breakdown").hidden = !independent;
+    find("after-label").textContent = independent ? "差引月額コスト" : "売却後の月額コスト（旧方式）";
+    find("adjustment-label").textContent = independent ? "最終回の追加控除" : "調整分";
+    if (independent) {
+      const today = new Date();
+      const progress = saleProgress(schedule, today);
+      const preview = editing || today < schedule.sold;
+      const amounts = saleBreakdownAt(schedule, preview ? schedule.sold : today);
+      const last = new Date(schedule.deductionEnd);
+      last.setDate(last.getDate() - 1);
+      find("formula").textContent = `売却手取り ${yen(sale.amount)} ÷ ${schedule.months}回 → 通常の月額控除 ${yen(schedule.deduction)}`;
+      find("sale-price").textContent = yen(sale.amount);
+      find("balance-label").textContent = "未計上の売却手取り";
+      find("balance").textContent = yen(progress.remaining);
+      find("as-of").textContent = preview ? "売却月の内訳" : "現在の月額内訳";
+      const purchaseLabel = getItem().additionalCosts?.some(cost => !cost.expenseDate) ? "購入（日付なし追加費用込み）" : "購入";
+      find("components").textContent = `${purchaseLabel} ${yen(amounts.purchase)} ＋ 追加費用 ${yen(amounts.additional)} − 売却控除 ${yen(amounts.deduction)}`;
+      find("after").textContent = `${yen(amounts.net)} /月`;
+      find("adjustment").textContent = yen(schedule.remainder);
+      find("period").textContent = `${sale.date}から${schedule.months}回（最終締め日 ${last.toLocaleDateString("ja-JP")}）。本日までの計上済み回数 ${progress.count}回。`;
+      find("rounding").textContent = `通常は月${yen(schedule.deduction)}、最終回は${yen(schedule.finalDeduction)}を控除します。購入・追加費用は元の期間で計上します。`;
+      return;
+    }
     const accountedAdjustment = schedule.accounted - schedule.beforeMonthly * schedule.elapsed;
     const adjustmentTerm = accountedAdjustment ? ` ${accountedAdjustment < 0 ? "−" : "＋"} ${yen(Math.abs(accountedAdjustment))}（通常分の最終月調整）` : "";
     const accounted = getItem().additionalCosts?.some(cost => cost.expenseDate)
@@ -53,14 +83,27 @@ export function createPcSaleForm({ form, getItem, setEndOfUseDate, onChange, ite
     const now = new Date();
     find("date").value = record?.date ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     find("amount").value = record?.amount ?? "";
-    find("months").value = record?.months ?? 12;
+    find("months").value = record?.months ?? DEFAULT_SALE_MONTHS;
     refresh();
     find("amount").focus();
   });
   find("cancel").addEventListener("click", () => { editing = false; refresh(); });
   find("confirm").addEventListener("click", () => {
-    if (!calculateSchedule({ ...getItem(), sale: draft() })) return;
-    const item = pcSaleItemWithRecord({ ...getItem(), sale: record }, draft());
+    const current = getItem();
+    const next = draft();
+    const schedule = calculateSchedule({ ...current, sale: next });
+    if (!schedule) return;
+    if (next.method === "independent") {
+      const warnings = [];
+      if (record && record.months !== next.months) {
+        warnings.push(`売却計上期間を${record.months}回から${next.months}回に変更します。売却月まで遡って再計算し、過去の家計簿の集計結果も変わります。`);
+      }
+      if (!record && restoresExcludedCosts(schedule, current.endOfUseDate, new Date())) {
+        warnings.push(`使用終了日（${current.endOfUseDate}）の後に除外された購入・追加費用を元の予定で再計上します。過去の家計簿の支出が増えます。`);
+      }
+      if (warnings.length && !window.confirm([...warnings, "この内容で決定しますか？"].join("\n"))) return;
+    }
+    const item = pcSaleItemWithRecord({ ...current, sale: record }, next);
     record = item.sale;
     setEndOfUseDate(item.endOfUseDate);
     editing = false;
