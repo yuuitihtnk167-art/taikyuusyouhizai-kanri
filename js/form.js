@@ -212,10 +212,10 @@ function updateCalculationResult() {
   const costs = durableAdditionalCostSchedules(scheduledItem, schedule);
   const afterSale = sold && now >= sold.sold;
   const useEnded = saleDate(item.endOfUseDate);
-  const excludeAfterUse = useEnded && now > useEnded && shouldExcludeUnderusedMonthlyCost();
+  const excludeAfterUse = !sold?.sale.method && useEnded && now > useEnded && shouldExcludeUnderusedMonthlyCost();
   const activeAdditionalCost = !excludeAfterUse && costs.some(cost => cost.start <= now && now < cost.end);
   const completed = afterSale ? now >= sold.end : schedule && now >= schedule.end && !activeAdditionalCost;
-  const showCurrentCost = !completed && (dated || afterSale);
+  const showCurrentCost = (afterSale && sold.sale.method === "independent") || (!completed && (dated || afterSale));
   const monthly = showCurrentCost ? durableMonthlyCostAt({ ...scheduledItem, sale }, now) : schedule?.monthly;
   calculationTotal.textContent = formatCurrency(total);
   calculationMonthlyCost.textContent = formatMonthlyCost(monthly ?? rawMonthly);
@@ -225,7 +225,7 @@ function updateCalculationResult() {
   adjustment.parentElement.hidden = state.pcManagementLinked;
   const adjustmentTotal = costs.reduce((sum, cost) => sum + cost.adjustment, schedule?.adjustment ?? 0);
   adjustment.textContent = schedule ? formatCurrency(adjustmentTotal) : "—";
-  document.getElementById("calculation-adjustment-note").textContent = sold
+  document.getElementById("calculation-adjustment-note").textContent = sold && !sold.sale.method
     ? sold.expired ? "売却前の最終月に調整済み" : "売却後の残額に引継ぎ（重複加算なし）"
     : dated ? "本体・追加費用それぞれの最終月で調整"
     : schedule ? `${schedule.adjustment < 0 ? "最終月に差引" : "最終月に加算"}（最終月 ${formatMonthlyCost(schedule.finalMonthly)}）` : "最終月に調整";

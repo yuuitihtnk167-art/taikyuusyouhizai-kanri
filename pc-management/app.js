@@ -3,6 +3,7 @@ import { createTimelineDayControls, shiftTimelineDay } from "../js/services/time
 import { normalizePcSale, pcCostSchedule, pcCostMonthlyCostAt, pcSaleSchedule, pcSaleMonthlyCostAt, dateFromMonthPosition, pcItemBeforeSale } from "../js/services/pc-sale.js?v=164";
 import { createPcSaleForm } from "./sale-form.js?v=165";
 import { pcPurchaseIntervals } from "../js/services/pc-summary.js?v=164";
+import { markPurchaseEnd } from "../js/services/timeline-purchase-end.js?v=171";
 import { mountPurchaseGraph } from "../js/services/timeline-purchase-graph.js?v=161";
 import { createTimelineGraphViewport } from "../js/services/timeline-graph-viewport.js?v=160";
 import { HOLIDAY_UPDATE_KEY } from "../js/services/holiday-update.js?v=157";
@@ -924,7 +925,9 @@ function renderTimeline() {
         const schedule = pcSaleSchedule(item);
         if (schedule) {
           postEndBand.setAttribute("aria-label", `${item.partName || "パーツ"}の売却後の配分期間`);
-          postEndBand.textContent = schedule.monthly < 0 ? "" : formatMonthlyCost(schedule.monthly);
+          markPurchaseEnd(postEndBand, schedule, schedule.cost ?? pcCostSchedule(item), endMonth, yearWidth);
+          const amount = schedule.sale.method ? monthlyCostAt(item, timelineMarkerMonth()) : schedule.monthly;
+          postEndBand.textContent = amount < 0 ? "" : formatMonthlyCost(amount);
         }
       }
       postEndBand.style.left = `${unusedPeriodLeft}px`;
@@ -1301,7 +1304,8 @@ function updateCalculationResult() {
     elements.calculationAdjustment.textContent = schedule ? formatCurrency(schedule.adjustment) : "—";
     const sold = saleForm?.getSale();
     const saleSchedule = sold && pcSaleSchedule({ ...item, sale: sold });
-    elements.calculationAdjustmentNote.textContent = saleSchedule
+    if (saleSchedule?.sale.method) elements.calculationMonthlyCost.textContent = formatMonthlyCost(monthlyCostAt({ ...item, sale: sold }));
+    elements.calculationAdjustmentNote.textContent = saleSchedule && !saleSchedule.sale.method
       ? saleSchedule.expired ? "売却前の最終月に調整済み" : "売却後の残額に引継ぎ（重複加算なし）"
       : schedule
       ? `${schedule.adjustment < 0 ? "最終月に差引" : "最終月に加算"}（最終月 ${formatMonthlyCost(schedule.finalMonthly)}）`

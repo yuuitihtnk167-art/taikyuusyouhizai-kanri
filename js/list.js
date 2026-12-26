@@ -1,6 +1,7 @@
 import { durableAdditionalCostSchedules, durableCostItem, durableCostSchedule, durableSaleSchedule, durableMonthlyCostAt } from "./services/durable-cost.js?v=166";
 import { dateFromMonthPosition, pcItemBeforeSale } from "./services/pc-sale.js?v=164";
 import { createTimelineDayControls, shiftTimelineDay } from "./services/timeline-day-controls.js?v=158";
+import { markPurchaseEnd } from "./services/timeline-purchase-end.js?v=171";
 import { mountPurchaseGraph } from "./services/timeline-purchase-graph.js?v=161";
 import { createTimelineGraphViewport } from "./services/timeline-graph-viewport.js?v=160";
 import { HOLIDAY_UPDATE_KEY } from "./services/holiday-update.js?v=157";
@@ -462,7 +463,12 @@ function visibleItems() {
 }
 
 function summaryItems() {
-  return state.summaryItems.filter((item) => state.selectedCategories.has(item.category));
+  const selected = state.summaryItems.filter(item => state.selectedCategories.has(item.category));
+  // All linked rows represent the same set of parts, even after backup imports.
+  const linked = selected.filter(item => isPcManagementLinkedItem(item) && !isSummaryExcluded(item));
+  if (linked.length < 2) return selected;
+  const representative = linked.reduce((a, b) => summaryActiveEndMonth(a) >= summaryActiveEndMonth(b) ? a : b);
+  return selected.filter(item => !isPcManagementLinkedItem(item) || item === representative);
 }
 
 function syncSelectedItem(items) {
@@ -1022,7 +1028,9 @@ function renderTimeline(items) {
       const sale = item.sale && durableSaleSchedule(item);
       if (sale) {
         postEndBand.setAttribute("aria-label", `${item.name}の売却後の配分期間`);
-        if (sale.monthly >= 0) postEndBand.textContent = `${formatCurrency(sale.monthly)} /月`;
+        markPurchaseEnd(postEndBand, sale, sale.cost ?? durableCostSchedule(item), endMonth, yearWidth);
+        const amount = sale.sale.method ? displayedMonthlyCost(item) : sale.monthly;
+        if (amount >= 0) postEndBand.textContent = `${formatCurrency(amount)} /月`;
       }
       postEndBand.style.left = `${unusedPeriodLeft}px`;
       postEndBand.style.width = `${Math.max(unusedPeriodWidth, 2)}px`;

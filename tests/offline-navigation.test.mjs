@@ -47,6 +47,8 @@ test("offline navigation serves cached forms and settings without dropping retur
   ]) {
     assert.equal(await navigate(path), new URL(path.split("?")[0], origin).href);
   }
+  const marker = "js/services/timeline-purchase-end.js?v=171";
+  assert.equal(await navigate(marker, "cors"), origin + marker);
   // Prefer an exact cached URL when available; do not ignore asset version parameters.
   cached.set(origin + "form.html?from=hidden", "exact cached form");
   assert.equal(await navigate("form.html?from=hidden"), "exact cached form");

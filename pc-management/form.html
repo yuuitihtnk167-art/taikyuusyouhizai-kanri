@@ -58,8 +58,8 @@
               <input id="pc-sale-price" data-sale="amount" type="number" min="0" step="1" inputmode="numeric" />
               <p class="pc-sale-note">手数料・送料を引いて受け取った金額を入力してください。</p>
               <div data-sale="months-field" hidden>
-                <label for="pc-sale-months">予定期間終了後の分割月数</label>
-                <input id="pc-sale-months" data-sale="months" type="number" min="1" max="1200" step="1" value="12" />
+                <label for="pc-sale-months">売却計上期間（月数）</label>
+                <input id="pc-sale-months" data-sale="months" type="number" min="1" max="1200" step="1" value="120" />
               </div>
               <p data-sale="error" class="form-error" role="alert"></p>
               <div class="pc-sale-actions">
@@ -92,9 +92,10 @@
               <dl>
                 <div><dt>売却価格（手取り）</dt><dd data-sale="sale-price"></dd></div>
                 <div><dt data-sale="balance-label">売却後の残金</dt><dd data-sale="balance"></dd></div>
+                <div data-sale="breakdown" hidden><dt data-sale="as-of"></dt><dd data-sale="components"></dd></div>
                 <div class="pc-sale-cost-pair">
-                  <div><dt>売却後の月額コスト</dt><dd data-sale="after"></dd></div>
-                  <div><dt>調整分</dt><dd data-sale="adjustment"></dd></div>
+                  <div><dt data-sale="after-label">売却後の月額コスト</dt><dd data-sale="after"></dd></div>
+                  <div><dt data-sale="adjustment-label">調整分</dt><dd data-sale="adjustment"></dd></div>
                 </div>
                 <div><dt>適用期間</dt><dd data-sale="period"></dd></div>
               </dl>

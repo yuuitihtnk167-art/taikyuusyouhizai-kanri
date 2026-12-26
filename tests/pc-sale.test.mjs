@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { normalizePcSale, pcCostSchedule, pcCostMonthlyCostAt, pcSaleSchedule, pcSaleMonthlyCostAt, pcSaleItemWithRecord, dateFromMonthPosition } from "../js/services/pc-sale.js";
+import { saleProgress, periodAt, endOfPeriod, normalizePcSale, pcCostSchedule, pcCostMonthlyCostAt, pcSaleSchedule, pcSaleMonthlyCostAt, pcSaleItemWithRecord, dateFromMonthPosition } from "../js/services/pc-sale.js";
 import { createPcSaleForm } from "../pc-management/sale-form.js";
 
 const base = { id: "part", purchasePrice: 120000, yearsOfUse: 10, purchaseDate: "2022-10-26", endOfUseDate: "" };
@@ -152,7 +152,7 @@ test("sale editor confirms and removes only a draft; Update remains the only per
   f.click("open");
   f.input("date", record.date);
   f.input("amount", "30000");
-  assert.match(f.nodes.get("formula").textContent, /583/);
+  assert.match(f.nodes.get("formula").textContent, /120回.*250/);
   assert.ok(f.controller.validationError());
   assert.equal(f.controller.getSale(), null);
   f.click("confirm");
@@ -187,7 +187,100 @@ test("sale editor can correct invalid expired-plan duration and validates later 
 
 test("expired-sale formula explicitly includes the already accounted normal adjustment", () => {
   const f = formHarness({ ...base, purchasePrice: 100050 });
-  f.controller.setItem({ ...base, purchasePrice: 100050 });
+  f.controller.setItem({ ...base, purchasePrice: 100050, sale: record });
   f.click("open"); f.input("date", "2034-01-15"); f.input("amount", "12000");
   assert.match(f.nodes.get("formula").textContent, /834.*120.*−.*30.*最終月調整.*100,050/);
+});
+
+test("legacy changes preserve the formula, removal then registration defaults to independent", () => {
+  const item = { ...base, sale: record, endOfUseDate: record.date };
+  const f = formHarness(item);
+  f.controller.setItem(item);
+  f.click("open");
+  assert.equal(f.nodes.get("months-field").hidden, true);
+  assert.match(f.nodes.get("formula").textContent, /583/);
+  f.input("amount", "36000");
+  f.click("confirm");
+  assert.equal(f.controller.getSale().method, undefined);
+  assert.equal(f.controller.getSale().amount, 36000);
+  f.click("remove");
+  f.click("open");
+  assert.equal(f.nodes.get("months-field").hidden, false);
+  assert.equal(Number(f.nodes.get("months").value), 120);
+  f.input("date", record.date);
+  f.input("amount", "36000");
+  f.click("confirm");
+  assert.equal(f.controller.getSale().method, "independent");
+  assert.match(f.nodes.get("components").textContent, /売却控除/);
+});
+
+test("declining historical changes leaves both sale and manual end untouched", () => {
+  const item = { ...base, endOfUseDate: "2023-01-01" };
+  const f = formHarness(item);
+  const messages = [];
+  let accept = false;
+  globalThis.window = { confirm(message) { messages.push(message); return accept; } };
+  globalThis.localStorage = { getItem: key => key.endsWith("excludeUnderusedMonthlyCost") ? "true" : null };
+  try {
+    f.controller.setItem(item);
+    f.click("open");
+    f.input("date", "2024-01-01");
+    f.input("amount", "36000");
+    f.click("confirm");
+    assert.match(messages.at(-1), /除外.*再計上/);
+    assert.equal(f.controller.getSale(), null);
+    assert.equal(f.localItem.endOfUseDate, item.endOfUseDate);
+    assert.equal(f.dirty(), 0);
+    accept = true;
+    f.click("confirm");
+    const saved = f.controller.getSale();
+    const cost = () => pcSaleMonthlyCostAt({ ...item, sale: f.controller.getSale() }, date("2024-03-01"));
+    assert.equal(cost(), 700);
+    accept = false;
+    f.click("open");
+    f.input("months", "60");
+    f.click("confirm");
+    assert.match(messages.at(-1), /120回から60回.*過去の家計簿/);
+    assert.deepEqual(f.controller.getSale(), saved);
+    assert.equal(f.dirty(), 1);
+    accept = true;
+    f.click("confirm");
+    assert.equal(cost(), 400);
+    f.click("remove");
+    assert.equal(f.localItem.endOfUseDate, item.endOfUseDate);
+    assert.equal(cost(), null);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  }
+});
+
+test("holiday-shifted closing date counts once, final deduction clears the balance", () => {
+  // 15 February 2026 is Sunday. The adjusted start is Friday 13th.
+  const closing = date("2026-02-12");
+  const next = date("2026-02-13");
+  const make = sold => pcSaleSchedule(pcSaleItemWithRecord(base, { date: sold, amount: 1001, months: 3 }));
+  const schedule = make("2026-02-12");
+  assert.equal(schedule.firstPeriod, periodAt(closing));
+  assert.equal(make("2026-02-13").firstPeriod, schedule.firstPeriod + 1);
+  assert.deepEqual(saleProgress(schedule, date("2026-02-11")), { count: 0, remaining: 1001 });
+  for (const day of [closing, next]) assert.deepEqual(saleProgress(schedule, day), { count: 1, remaining: 668 });
+  assert.equal(schedule.finalDeduction, 335);
+  assert.deepEqual(saleProgress(schedule, endOfPeriod(schedule.finalPeriod)), { count: 3, remaining: 0 });
+});
+
+test("a national holiday and weekend move the first deduction to the adjusted period", () => {
+  globalThis.localStorage = { getItem: key => key.endsWith("monthlySummarySettings")
+    ? JSON.stringify({ mode: "monthly", day: 12, adjustToPreviousWeekday: true }) : null };
+  try {
+    // Coming of Age Day, Monday 12 January 2026, moves the new period to Friday 9th.
+    const sold = day => pcSaleItemWithRecord(base, { date: day, amount: 24000 });
+    const closing = sold("2026-01-08");
+    const next = sold("2026-01-09");
+    assert.equal(pcSaleSchedule(closing).firstPeriod, 2025 * 12 + 11);
+    assert.equal(pcSaleSchedule(next).firstPeriod, 2026 * 12);
+    assert.equal(pcSaleMonthlyCostAt(closing, date("2026-01-08")), 800);
+    assert.equal(pcSaleMonthlyCostAt(next, date("2026-01-08")), null);
+    assert.equal(pcSaleMonthlyCostAt(next, date("2026-01-09")), 800);
+  } finally { delete globalThis.localStorage; }
 });
